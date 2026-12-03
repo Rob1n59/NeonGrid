@@ -1,0 +1,270 @@
+import { CONFIG } from './config.js';
+
+export class Node {
+    constructor(x, y, type) {
+        const stats = CONFIG.STRUCTURES[type];
+        this.x = x;
+        this.y = y;
+        this.type = type;
+        this.radius = stats.radius;
+        this.color = stats.color;
+        this.maxHp = stats.hp;
+        this.hp = stats.hp;
+        this.shield = 0;
+        this.maxShield = 0;
+        this.powered = (type === 'core');
+        this.fireCooldown = 0;
+        this.angle = 0;
+    }
+
+    takeDamage(amount) {
+        if (this.shield > 0) {
+            const absorbed = Math.min(this.shield, amount);
+            this.shield -= absorbed;
+            amount -= absorbed;
+        }
+        this.hp -= amount;
+    }
+}
+
+export class Link {
+    constructor(nodeA, nodeB) {
+        this.a = nodeA;
+        this.b = nodeB;
+        this.maxHp = CONFIG.WALL.HP;
+        this.hp = CONFIG.WALL.HP;
+        this.shield = 0;
+        this.maxShield = 0;
+        this.powered = false;
+        this.pulseOffset = Math.random(); // Pour l'animation du courant
+    }
+
+    takeDamage(amount) {
+        if (this.shield > 0) {
+            const absorbed = Math.min(this.shield, amount);
+            this.shield -= absorbed;
+            amount -= absorbed;
+        }
+        this.hp -= amount;
+    }
+}
+
+export class NetworkManager {
+    constructor() {
+        this.nodes = [];
+        this.links = [];
+        this.core = new Node(0, 0, 'core');
+        this.nodes.push(this.core);
+    }
+
+    // Trouve les nœuds les plus proches pour le raccordement auto
+    getValidConnections(x, y) {
+        let tooClose = false;
+        const candidates = [];
+
+        for (const node of this.nodes) {
+            const dist = Math.hypot(node.x - x, node.y - y);
+            if (dist < CONFIG.MIN_NODE_DIST) {
+                tooClose = true;
+                break;
+            }
+            if (dist <= CONFIG.MAX_LINK_DIST) {
+                candidates.push({ node, dist });
+            }
+        }
+
+        if (tooClose || candidates.length === 0) return null;
+
+        candidates.sort((a, b) => a.dist - b.dist);
+        return candidates.slice(0, CONFIG.MAX_LINKS_PER_NODE).map(c => c.node);
+    }
+
+    addNode(x, y, type) {
+        const connections = this.getValidConnections(x, y);
+        if (!connections) return false;
+
+        const newNode = new Node(x, y, type);
+        this.nodes.push(newNode);
+
+        for (const target of connections) {
+            this.links.push(new Link(newNode, target));
+        }
+
+        this.recalculatePower();
+        return true;
+    }
+
+    // Propagation du courant depuis le Noyau (parcours en largeur)
+    recalculatePower() {
+        for (const n of this.nodes) n.powered = false;
+        for (const l of this.links) l.powered = false;
+
+        const visited = new Set([this.core]);
+        const queue = [this.core];
+        this.core.powered = true;
+
+        while (queue.length > 0) {
+            const current = queue.shift();
+            for (const link of this.links) {
+                let neighbor = null;
+                if (link.a === current) neighbor = link.b;
+                else if (link.b === current) neighbor = link.a;
+
+                if (neighbor) {
+                    link.powered = true;
+                    if (!visited.has(neighbor)) {
+                        visited.add(neighbor);
+                        neighbor.powered = true;
+                        queue.push(neighbor);
+                    }
+                }
+            }
+        }
+    }
+
+    update(dt) {
+        // Calcul du bonus de bouclier total fourni par les générateurs alimentés
+        const activeGenerators = this.nodes.filter(n => n.type === 'generator' && n.powered).length;
+        const maxShield = activeGenerators * CONFIG.STRUCTURES.generator.shieldBonus;
+        const regen = activeGenerators * CONFIG.STRUCTURES.generator.shieldRegen * dt;
+
+        // Mise à jour des boucliers et nettoyage des éléments détruits
+        let networkChanged = false;
+
+        for (let i = this.links.length - 1; i >= 0; i--) {
+            const link = this.links[i];
+            if (link.hp <= 0) {
+                this.links.splice(i, 1);
+                networkChanged = true;
+                continue;
+            }
+            link.maxShield = link.powered ? maxShield : 0;
+            if (link.powered && link.shield < link.maxShield) {
+                link.shield = Math.min(link.maxShield, link.shield + regen);
+            } else if (!link.powered) {
+                link.shield = 0;
+            }
+            link.pulseOffset = (link.pulseOffset + dt * 0.6) % 1;
+        }
+
+        for (let i = this.nodes.length - 1; i >= 0; i--) {
+            const node = this.nodes[i];
+            if (node.hp <= 0 && node.type !== 'core') {
+                // Supprime aussi les murs reliés à ce nœud
+                this.links = this.links.filter(l => l.a !== node && l.b !== node);
+                this.nodes.splice(i, 1);
+                networkChanged = true;
+                continue;
+            }
+            node.maxShield = node.powered ? maxShield : 0;
+            if (node.powered && node.shield < node.maxShield) {
+                node.shield = Math.min(node.maxShield, node.shield + regen);
+            } else if (!node.powered) {
+                node.shield = 0;
+            }
+        }
+
+        if (networkChanged) this.recalculatePower();
+    }
+
+    draw(ctx) {
+        // 1. Dessin des murs (segments)
+        for (const link of this.links) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(link.a.x, link.a.y);
+            ctx.lineTo(link.b.x, link.b.y);
+
+            if (link.powered) {
+                ctx.strokeStyle = link.shield > 0 ? '#ffb703' : CONFIG.WALL.COLOR;
+                ctx.shadowColor = ctx.strokeStyle;
+                ctx.shadowBlur = 10;
+                ctx.lineWidth = 3;
+            } else {
+                ctx.strokeStyle = CONFIG.WALL.OFFLINE_COLOR;
+                ctx.lineWidth = 2;
+            }
+            ctx.stroke();
+
+            // Impulsion électrique qui circule sur le mur
+            if (link.powered) {
+                const px = link.a.x + (link.b.x - link.a.x) * link.pulseOffset;
+                const py = link.a.y + (link.b.y - link.a.y) * link.pulseOffset;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        // 2. Dessin des structures (nœuds)
+        for (const node of this.nodes) {
+            ctx.save();
+            const color = node.powered ? node.color : '#475569';
+            ctx.strokeStyle = color;
+            ctx.fillStyle = '#07090e';
+            ctx.lineWidth = 3;
+
+            if (node.powered) {
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 14;
+            }
+
+            if (node.type === 'core') {
+                // Le Noyau est un carré néon
+                const s = node.radius;
+                ctx.fillRect(node.x - s, node.y - s, s * 2, s * 2);
+                ctx.strokeRect(node.x - s, node.y - s, s * 2, s * 2);
+            } else if (node.type === 'generator') {
+                // Losange pour le générateur
+                const r = node.radius;
+                ctx.beginPath();
+                ctx.moveTo(node.x, node.y - r);
+                ctx.lineTo(node.x + r, node.y);
+                ctx.lineTo(node.x, node.y + r);
+                ctx.lineTo(node.x - r, node.y);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            } else {
+                // Cercle pour Tourelle et Relais
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            // Cercle de bouclier actif
+            if (node.shield > 0) {
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, node.radius + 6, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(255, 183, 3, 0.55)';
+                ctx.lineWidth = 2;
+                ctx.shadowBlur = 0;
+                ctx.stroke();
+            }
+
+            // Barre de vie discrète si endommagé
+            if (node.hp < node.maxHp) {
+                const w = 26;
+                const ratio = Math.max(0, node.hp / node.maxHp);
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(node.x - w / 2, node.y + node.radius + 8, w, 4);
+                ctx.fillStyle = '#ff2a55';
+                ctx.fillRect(node.x - w / 2, node.y + node.radius + 8, w * ratio, 4);
+            }
+            ctx.restore();
+        }
+    }
+}
+
+// Utilitaire mathématique : distance entre un point et un segment (pour les murs)
+export function distToSegment(px, py, x1, y1, x2, y2) {
+    const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+    if (l2 === 0) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+}
