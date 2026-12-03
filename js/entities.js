@@ -33,6 +33,26 @@ export class Enemy {
         ctx.stroke();
         ctx.restore();
     }
+
+    serialize() {
+        return {
+            x: this.x,
+            y: this.y,
+            hp: this.hp,
+            maxHp: this.maxHp,
+            speed: this.speed,
+            damage: this.damage,
+            reward: this.reward,
+            radius: this.radius,
+            color: this.color
+        };
+    }
+
+    static deserialize(data) {
+        const e = new Enemy(data.x, data.y, 1);
+        Object.assign(e, data);
+        return e;
+    }
 }
 
 export class Projectile {

@@ -258,6 +258,53 @@ export class NetworkManager {
             ctx.restore();
         }
     }
+    // Convertit tout le réseau en objet simple pour le localStorage
+    serialize() {
+        return {
+            nodes: this.nodes.map(n => ({
+                x: n.x,
+                y: n.y,
+                type: n.type,
+                hp: n.hp,
+                shield: n.shield
+            })),
+            links: this.links.map(l => ({
+                aIndex: this.nodes.indexOf(l.a),
+                bIndex: this.nodes.indexOf(l.b),
+                hp: l.hp,
+                shield: l.shield
+            }))
+        };
+    }
+
+    // Reconstruit le réseau depuis une sauvegarde
+    deserialize(data) {
+        this.nodes = [];
+        this.links = [];
+
+        for (const nData of data.nodes) {
+            const node = new Node(nData.x, nData.y, nData.type);
+            node.hp = nData.hp;
+            node.shield = nData.shield || 0;
+            this.nodes.push(node);
+            if (node.type === 'core') {
+                this.core = node;
+            }
+        }
+
+        for (const lData of data.links) {
+            const nodeA = this.nodes[lData.aIndex];
+            const nodeB = this.nodes[lData.bIndex];
+            if (nodeA && nodeB) {
+                const link = new Link(nodeA, nodeB);
+                link.hp = lData.hp;
+                link.shield = lData.shield || 0;
+                this.links.push(link);
+            }
+        }
+
+        this.recalculatePower();
+    }
 }
 
 // Utilitaire mathématique : distance entre un point et un segment (pour les murs)

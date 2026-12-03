@@ -22,6 +22,47 @@ let selectedType = 'turret';
 let counts = { turret: 0, generator: 0, pylon: 0 };
 let mouse = { x: 0, y: 0, inside: false };
 
+const SAVE_KEY = 'neon_grid_save_v1';
+let saveTimer = 0;
+
+function saveGame() {
+    if (isGameOver || !network) return;
+    const data = {
+        bits,
+        kills,
+        elapsedTime,
+        counts,
+        network: network.serialize(),        
+        enemies: enemies.map(e => e.serialize()),
+    };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+}
+
+function clearSave() {
+    localStorage.removeItem(SAVE_KEY);
+}
+
+function loadGame() {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    try {
+        const data = JSON.parse(raw);
+        if (!data.network || !data.network.nodes) return false;
+
+        network = new NetworkManager();
+        network.deserialize(data.network);
+        bits = data.bits;
+        kills = data.kills;
+        elapsedTime = data.elapsedTime;
+        counts = data.counts;
+        enemies = (data.enemies || []).map(e => Enemy.deserialize(e));
+        return true;
+    } catch (e) {
+        clearSave();
+        return false;
+    }
+}
+
 function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
@@ -48,18 +89,26 @@ function updateUI() {
     }
 }
 
-function initGame() {
-    network = new NetworkManager();
+function initGame(forceNew = false) {
     enemies = [];
     projectiles = [];
     particles = [];
+    spawnTimer = 1.0;
+    saveTimer = 0;
+    isGameOver = false;
+    gameOverScreen.classList.add('hidden');
+
+    if (!forceNew && loadGame()) {
+        updateUI();
+        return;
+    }
+
+    clearSave();
+    network = new NetworkManager();
     bits = CONFIG.START_BITS;
     kills = 0;
     elapsedTime = 0;
-    spawnTimer = 1.0;
-    isGameOver = false;
     counts = { turret: 0, generator: 0, pylon: 0 };
-    gameOverScreen.classList.add('hidden');
     updateUI();
 }
 
@@ -73,7 +122,7 @@ buildBtns.forEach(btn => {
     });
 });
 
-document.getElementById('btn-restart').addEventListener('click', initGame);
+document.getElementById('btn-restart').addEventListener('click', () => initGame(true));
 
 // Gestion de la souris (coordonnées centrées sur le Noyau)
 canvas.addEventListener('mousemove', (e) => {
@@ -96,6 +145,7 @@ canvas.addEventListener('click', () => {
             particles.push(new Particle(mouse.x, mouse.y, CONFIG.STRUCTURES[selectedType].color));
         }
         updateUI();
+        saveGame();
     }
 });
 
@@ -111,6 +161,11 @@ function update(dt) {
 
     elapsedTime += dt;
     network.update(dt);
+    saveTimer += dt;
+    if (saveTimer >= 5) {
+        saveGame();
+        saveTimer = 0;
+    }
 
     // Spawn des ennemis (s'accélère doucement avec le temps)
     spawnTimer -= dt;
@@ -214,6 +269,7 @@ function update(dt) {
         goKills.textContent = kills;
         goTime.textContent = uiTime.textContent;
         gameOverScreen.classList.remove('hidden');
+        clearSave();
     }
 
     updateUI();
@@ -299,5 +355,6 @@ function loop(now) {
     requestAnimationFrame(loop);
 }
 
+window.addEventListener('beforeunload', saveGame);
 initGame();
 requestAnimationFrame(loop);
