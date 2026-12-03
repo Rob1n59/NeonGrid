@@ -16,6 +16,10 @@
             <span id="ui-bits" class="value neon-cyan">50</span>
         </div>
         <div class="stat-box">
+            <span class="label">ÉNERGIE</span>
+            <span id="ui-energy" class="value neon-amber">0 / 10 ⚡</span>
+        </div>
+        <div class="stat-box">
             <span class="label">NOYAU</span>
             <span id="ui-core-hp" class="value neon-green">100%</span>
         </div>
@@ -27,23 +31,27 @@
             <span class="label">TEMPS</span>
             <span id="ui-time" class="value">00:00</span>
         </div>
+        <button id="btn-pause" title="Mettre en pause">⏸</button>
     </div>
+
+    <!-- Bandeau Pause -->
+    <div id="pause-banner" class="hidden">PAUSE</div>
 
     <!-- Barre de construction (Bas) -->
     <div id="hud-bottom">
         <button class="build-btn active" data-type="turret">
             <span class="btn-title neon-cyan">Tourelle</span>
-            <span class="btn-desc">Tir auto</span>
+            <span class="btn-desc">Tir auto (-4 ⚡)</span>
             <span class="btn-cost" id="cost-turret">25</span>
         </button>
         <button class="build-btn" data-type="generator">
             <span class="btn-title neon-amber">Générateur</span>
-            <span class="btn-desc">+Bouclier réseau</span>
+            <span class="btn-desc">+12 ⚡ & Bouclier local</span>
             <span class="btn-cost" id="cost-generator">40</span>
         </button>
         <button class="build-btn" data-type="pylon">
             <span class="btn-title neon-purple">Relais</span>
-            <span class="btn-desc">Étend les murs</span>
+            <span class="btn-desc">Étend les murs (0 ⚡)</span>
             <span class="btn-cost" id="cost-pylon">15</span>
         </button>
     </div>

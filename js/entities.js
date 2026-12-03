@@ -1,14 +1,18 @@
+import { CONFIG } from './config.js';
+
 export class Enemy {
-    constructor(x, y, difficulty) {
+    constructor(x, y, difficulty, type = 'hunter') {
+        const stats = CONFIG.ENEMIES[type] || CONFIG.ENEMIES.hunter;
+        this.type = type;
         this.x = x;
         this.y = y;
-        this.radius = 8 + Math.min(6, difficulty * 0.4);
-        this.maxHp = 22 + difficulty * 10;
+        this.radius = stats.radius;
+        this.maxHp = stats.baseHp + difficulty * stats.hpScale;
         this.hp = this.maxHp;
-        this.speed = 48 + Math.min(45, difficulty * 3);
-        this.damage = 14 + difficulty * 2; // Dégâts par seconde au contact
-        this.reward = 5 + Math.floor(difficulty * 1.5);
-        this.color = '#ff2a55';
+        this.speed = stats.baseSpeed + Math.min(55, difficulty * stats.speedScale);
+        this.damage = stats.baseDamage + difficulty * stats.damageScale;
+        this.reward = stats.reward + Math.floor(difficulty * 1.2);
+        this.color = stats.color;
     }
 
     draw(ctx) {
@@ -18,24 +22,42 @@ export class Enemy {
         ctx.rotate(angle);
 
         ctx.strokeStyle = this.color;
-        ctx.fillStyle = '#1a050b';
+        ctx.fillStyle = '#14050c';
         ctx.shadowColor = this.color;
         ctx.shadowBlur = 10;
         ctx.lineWidth = 2;
 
-        // Triangle pointé vers le centre
-        ctx.beginPath();
-        ctx.moveTo(this.radius, 0);
-        ctx.lineTo(-this.radius, -this.radius * 0.75);
-        ctx.lineTo(-this.radius, this.radius * 0.75);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        if (this.type === 'breaker') {
+            // Carré massif pour le Briseur
+            const r = this.radius;
+            ctx.fillRect(-r, -r, r * 2, r * 2);
+            ctx.strokeRect(-r, -r, r * 2, r * 2);
+        } else if (this.type === 'scout') {
+            // Flèche fine pour l'Éclaireur
+            ctx.beginPath();
+            ctx.moveTo(this.radius * 1.3, 0);
+            ctx.lineTo(-this.radius, -this.radius * 0.6);
+            ctx.lineTo(-this.radius * 0.4, 0);
+            ctx.lineTo(-this.radius, this.radius * 0.6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        } else {
+            // Triangle classique pour le Chasseur
+            ctx.beginPath();
+            ctx.moveTo(this.radius, 0);
+            ctx.lineTo(-this.radius, -this.radius * 0.75);
+            ctx.lineTo(-this.radius, this.radius * 0.75);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
         ctx.restore();
     }
 
     serialize() {
         return {
+            type: this.type,
             x: this.x,
             y: this.y,
             hp: this.hp,
@@ -49,7 +71,7 @@ export class Enemy {
     }
 
     static deserialize(data) {
-        const e = new Enemy(data.x, data.y, 1);
+        const e = new Enemy(data.x, data.y, 1, data.type || 'hunter');
         Object.assign(e, data);
         return e;
     }

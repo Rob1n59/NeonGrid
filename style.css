@@ -35,19 +35,21 @@ canvas {
     left: 50%;
     transform: translateX(-50%);
     display: flex;
-    gap: 24px;
-    background: rgba(12, 16, 26, 0.8);
+    align-items: center;
+    gap: 22px;
+    background: rgba(12, 16, 26, 0.85);
     border: 1px solid rgba(0, 243, 255, 0.25);
-    padding: 10px 24px;
+    padding: 10px 22px;
     border-radius: 12px;
     backdrop-filter: blur(6px);
-    pointer-events: none;
+    z-index: 20;
 }
 
 .stat-box {
     display: flex;
     flex-direction: column;
     align-items: center;
+    pointer-events: none;
 }
 
 .stat-box .label {
@@ -57,9 +59,61 @@ canvas {
 }
 
 .stat-box .value {
-    font-size: 1.2rem;
+    font-size: 1.15rem;
     font-weight: bold;
+    white-space: nowrap;
 }
+
+.value.overload {
+    color: #ff2a55 !important;
+    text-shadow: 0 0 10px rgba(255, 42, 85, 0.9);
+    animation: pulse 0.8s infinite alternate;
+}
+
+@keyframes pulse {
+    from { opacity: 1; }
+    to { opacity: 0.45; }
+}
+
+#btn-pause {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #e2e8f0;
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    font-size: 1.1rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#btn-pause:hover {
+    border-color: #00f3ff;
+    color: #00f3ff;
+    box-shadow: 0 0 10px rgba(0, 243, 255, 0.35);
+}
+
+#pause-banner {
+    position: fixed;
+    top: 86px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 21, 36, 0.9);
+    border: 1px solid #00f3ff;
+    color: #00f3ff;
+    padding: 6px 24px;
+    border-radius: 8px;
+    font-weight: bold;
+    letter-spacing: 3px;
+    box-shadow: 0 0 15px rgba(0, 243, 255, 0.3);
+    pointer-events: none;
+    z-index: 20;
+}
+
+.hidden { display: none !important; }
 
 /* HUD Bas (Construction) */
 #hud-bottom {
@@ -74,19 +128,20 @@ canvas {
     padding: 10px;
     border-radius: 14px;
     backdrop-filter: blur(6px);
+    z-index: 20;
 }
 
 .build-btn {
     background: rgba(20, 27, 45, 0.9);
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 10px;
-    padding: 10px 18px;
+    padding: 10px 16px;
     color: #fff;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
-    min-width: 115px;
+    min-width: 130px;
     transition: all 0.15s ease;
 }
 
@@ -116,8 +171,6 @@ canvas {
     backdrop-filter: blur(5px);
     z-index: 100;
 }
-
-#game-over.hidden { display: none; }
 
 .modal {
     background: #0f1524;

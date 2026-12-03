@@ -14,7 +14,6 @@ export class Node {
         this.maxShield = 0;
         this.powered = (type === 'core');
         this.fireCooldown = 0;
-        this.angle = 0;
     }
 
     takeDamage(amount) {
@@ -36,7 +35,7 @@ export class Link {
         this.shield = 0;
         this.maxShield = 0;
         this.powered = false;
-        this.pulseOffset = Math.random(); // Pour l'animation du courant
+        this.pulseOffset = Math.random();
     }
 
     takeDamage(amount) {
@@ -57,7 +56,22 @@ export class NetworkManager {
         this.nodes.push(this.core);
     }
 
-    // Trouve les nœuds les plus proches pour le raccordement auto
+    // Calcule l'énergie utilisée et disponible sur tout le réseau
+    getEnergyStats() {
+        let max = 0;
+        let used = 0;
+        for (const node of this.nodes) {
+            const stats = CONFIG.STRUCTURES[node.type];
+            if (node.powered && stats.energyProvide) {
+                max += stats.energyProvide;
+            }
+            if (stats.energyCost) {
+                used += stats.energyCost;
+            }
+        }
+        return { used, max, overloaded: used > max };
+    }
+
     getValidConnections(x, y) {
         let tooClose = false;
         const candidates = [];
@@ -94,7 +108,6 @@ export class NetworkManager {
         return true;
     }
 
-    // Propagation du courant depuis le Noyau (parcours en largeur)
     recalculatePower() {
         for (const n of this.nodes) n.powered = false;
         for (const l of this.links) l.powered = false;
@@ -123,14 +136,9 @@ export class NetworkManager {
     }
 
     update(dt) {
-        // Calcul du bonus de bouclier total fourni par les générateurs alimentés
-        const activeGenerators = this.nodes.filter(n => n.type === 'generator' && n.powered).length;
-        const maxShield = activeGenerators * CONFIG.STRUCTURES.generator.shieldBonus;
-        const regen = activeGenerators * CONFIG.STRUCTURES.generator.shieldRegen * dt;
-
-        // Mise à jour des boucliers et nettoyage des éléments détruits
         let networkChanged = false;
 
+        // 1. Nettoyage des murs détruits
         for (let i = this.links.length - 1; i >= 0; i--) {
             const link = this.links[i];
             if (link.hp <= 0) {
@@ -138,37 +146,76 @@ export class NetworkManager {
                 networkChanged = true;
                 continue;
             }
-            link.maxShield = link.powered ? maxShield : 0;
-            if (link.powered && link.shield < link.maxShield) {
-                link.shield = Math.min(link.maxShield, link.shield + regen);
-            } else if (!link.powered) {
-                link.shield = 0;
-            }
             link.pulseOffset = (link.pulseOffset + dt * 0.6) % 1;
         }
 
+        // 2. Nettoyage des nœuds détruits
         for (let i = this.nodes.length - 1; i >= 0; i--) {
             const node = this.nodes[i];
             if (node.hp <= 0 && node.type !== 'core') {
-                // Supprime aussi les murs reliés à ce nœud
                 this.links = this.links.filter(l => l.a !== node && l.b !== node);
                 this.nodes.splice(i, 1);
                 networkChanged = true;
-                continue;
-            }
-            node.maxShield = node.powered ? maxShield : 0;
-            if (node.powered && node.shield < node.maxShield) {
-                node.shield = Math.min(node.maxShield, node.shield + regen);
-            } else if (!node.powered) {
-                node.shield = 0;
             }
         }
 
         if (networkChanged) this.recalculatePower();
+
+        // 3. Calcul des boucliers LOCAUX (uniquement les voisins directs de chaque générateur)
+        const nodeMaxShield = new Map();
+        const nodeRegen = new Map();
+        const linkMaxShield = new Map();
+        const linkRegen = new Map();
+
+        const genStats = CONFIG.STRUCTURES.generator;
+
+        for (const gen of this.nodes) {
+            if (gen.type !== 'generator' || !gen.powered) continue;
+
+            // Le générateur se protège lui-même
+            nodeMaxShield.set(gen, (nodeMaxShield.get(gen) || 0) + genStats.shieldBonus);
+            nodeRegen.set(gen, (nodeRegen.get(gen) || 0) + genStats.shieldRegen);
+
+            // Il protège ses murs directs et les nœuds au bout de ces murs
+            for (const link of this.links) {
+                if (link.a === gen || link.b === gen) {
+                    linkMaxShield.set(link, (linkMaxShield.get(link) || 0) + genStats.shieldBonus);
+                    linkRegen.set(link, (linkRegen.get(link) || 0) + genStats.shieldRegen);
+
+                    const neighbor = (link.a === gen) ? link.b : link.a;
+                    nodeMaxShield.set(neighbor, (nodeMaxShield.get(neighbor) || 0) + genStats.shieldBonus);
+                    nodeRegen.set(neighbor, (nodeRegen.get(neighbor) || 0) + genStats.shieldRegen);
+                }
+            }
+        }
+
+        // Application sur les nœuds
+        for (const node of this.nodes) {
+            node.maxShield = node.powered ? (nodeMaxShield.get(node) || 0) : 0;
+            if (node.maxShield === 0) {
+                node.shield = 0;
+            } else if (node.shield < node.maxShield) {
+                node.shield = Math.min(node.maxShield, node.shield + (nodeRegen.get(node) || 0) * dt);
+            } else if (node.shield > node.maxShield) {
+                node.shield = node.maxShield;
+            }
+        }
+
+        // Application sur les murs
+        for (const link of this.links) {
+            link.maxShield = link.powered ? (linkMaxShield.get(link) || 0) : 0;
+            if (link.maxShield === 0) {
+                link.shield = 0;
+            } else if (link.shield < link.maxShield) {
+                link.shield = Math.min(link.maxShield, link.shield + (linkRegen.get(link) || 0) * dt);
+            } else if (link.shield > link.maxShield) {
+                link.shield = link.maxShield;
+            }
+        }
     }
 
     draw(ctx) {
-        // 1. Dessin des murs (segments)
+        // 1. Murs
         for (const link of this.links) {
             ctx.save();
             ctx.beginPath();
@@ -179,14 +226,13 @@ export class NetworkManager {
                 ctx.strokeStyle = link.shield > 0 ? '#ffb703' : CONFIG.WALL.COLOR;
                 ctx.shadowColor = ctx.strokeStyle;
                 ctx.shadowBlur = 10;
-                ctx.lineWidth = 3;
+                ctx.lineWidth = link.shield > 0 ? 4 : 3;
             } else {
                 ctx.strokeStyle = CONFIG.WALL.OFFLINE_COLOR;
                 ctx.lineWidth = 2;
             }
             ctx.stroke();
 
-            // Impulsion électrique qui circule sur le mur
             if (link.powered) {
                 const px = link.a.x + (link.b.x - link.a.x) * link.pulseOffset;
                 const py = link.a.y + (link.b.y - link.a.y) * link.pulseOffset;
@@ -198,7 +244,7 @@ export class NetworkManager {
             ctx.restore();
         }
 
-        // 2. Dessin des structures (nœuds)
+        // 2. Structures
         for (const node of this.nodes) {
             ctx.save();
             const color = node.powered ? node.color : '#475569';
@@ -212,12 +258,10 @@ export class NetworkManager {
             }
 
             if (node.type === 'core') {
-                // Le Noyau est un carré néon
                 const s = node.radius;
                 ctx.fillRect(node.x - s, node.y - s, s * 2, s * 2);
                 ctx.strokeRect(node.x - s, node.y - s, s * 2, s * 2);
             } else if (node.type === 'generator') {
-                // Losange pour le générateur
                 const r = node.radius;
                 ctx.beginPath();
                 ctx.moveTo(node.x, node.y - r);
@@ -228,24 +272,23 @@ export class NetworkManager {
                 ctx.fill();
                 ctx.stroke();
             } else {
-                // Cercle pour Tourelle et Relais
                 ctx.beginPath();
                 ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
             }
 
-            // Cercle de bouclier actif
+            // Cercle de bouclier local actif
             if (node.shield > 0) {
                 ctx.beginPath();
                 ctx.arc(node.x, node.y, node.radius + 6, 0, Math.PI * 2);
-                ctx.strokeStyle = 'rgba(255, 183, 3, 0.55)';
+                ctx.strokeStyle = 'rgba(255, 183, 3, 0.65)';
                 ctx.lineWidth = 2;
                 ctx.shadowBlur = 0;
                 ctx.stroke();
             }
 
-            // Barre de vie discrète si endommagé
+            // Barre de vie si endommagé
             if (node.hp < node.maxHp) {
                 const w = 26;
                 const ratio = Math.max(0, node.hp / node.maxHp);
@@ -258,15 +301,11 @@ export class NetworkManager {
             ctx.restore();
         }
     }
-    // Convertit tout le réseau en objet simple pour le localStorage
+
     serialize() {
         return {
             nodes: this.nodes.map(n => ({
-                x: n.x,
-                y: n.y,
-                type: n.type,
-                hp: n.hp,
-                shield: n.shield
+                x: n.x, y: n.y, type: n.type, hp: n.hp, shield: n.shield
             })),
             links: this.links.map(l => ({
                 aIndex: this.nodes.indexOf(l.a),
@@ -277,7 +316,6 @@ export class NetworkManager {
         };
     }
 
-    // Reconstruit le réseau depuis une sauvegarde
     deserialize(data) {
         this.nodes = [];
         this.links = [];
@@ -287,9 +325,7 @@ export class NetworkManager {
             node.hp = nData.hp;
             node.shield = nData.shield || 0;
             this.nodes.push(node);
-            if (node.type === 'core') {
-                this.core = node;
-            }
+            if (node.type === 'core') this.core = node;
         }
 
         for (const lData of data.links) {
@@ -307,7 +343,6 @@ export class NetworkManager {
     }
 }
 
-// Utilitaire mathématique : distance entre un point et un segment (pour les murs)
 export function distToSegment(px, py, x1, y1, x2, y2) {
     const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
     if (l2 === 0) return Math.hypot(px - x1, py - y1);
