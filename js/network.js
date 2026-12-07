@@ -141,7 +141,10 @@ export class NetworkManager {
 
     getNodeAt(x, y) {
         for (const node of this.nodes) {
-            if (Math.hypot(node.x - x, node.y - y) <= node.radius + 8) {
+            const r = node.radius + 8;
+            const dx = node.x - x;
+            const dy = node.y - y;
+            if (dx * dx + dy * dy <= r * r) {
                 return node;
             }
         }
@@ -149,24 +152,24 @@ export class NetworkManager {
     }
 
     getValidConnections(x, y) {
-        let tooClose = false;
         const candidates = [];
+        const minDistSq = CONFIG.MIN_NODE_DIST * CONFIG.MIN_NODE_DIST;
         const maxDist = this.getMaxLinkDist();
+        const maxDistSq = maxDist * maxDist;
 
         for (const node of this.nodes) {
-            const dist = Math.hypot(node.x - x, node.y - y);
-            if (dist < CONFIG.MIN_NODE_DIST) {
-                tooClose = true;
-                break;
-            }
-            if (dist <= maxDist) {
-                candidates.push({ node, dist });
+            const dx = node.x - x;
+            const dy = node.y - y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < minDistSq) return null;
+            if (distSq <= maxDistSq) {
+                candidates.push({ node, distSq });
             }
         }
 
-        if (tooClose || candidates.length === 0) return null;
+        if (candidates.length === 0) return null;
 
-        candidates.sort((a, b) => a.dist - b.dist);
+        candidates.sort((a, b) => a.distSq - b.distSq);
         return candidates.slice(0, this.getMaxLinksPerNode()).map(c => c.node);
     }
 
@@ -234,8 +237,10 @@ export class NetworkManager {
 
     isSuppressedByBoss(x, y, enemies) {
         for (const e of enemies) {
-            if (e.auraRadius > 0 && Math.hypot(e.x - x, e.y - y) <= e.auraRadius) {
-                return true;
+            if (e.auraRadius > 0) {
+                const dx = e.x - x;
+                const dy = e.y - y;
+                if (dx * dx + dy * dy <= e.auraRadiusSq) return true;
             }
         }
         return false;
@@ -243,8 +248,6 @@ export class NetworkManager {
 
     update(dt, enemies = [], isCompilation = false) {
         let networkChanged = false;
-
-        // Régénération douce pendant la Compilation
         const compileHealRate = isCompilation ? (2.5 + (this.skills.autosolder || 0) * 4.5) * dt : 0;
 
         for (let i = this.links.length - 1; i >= 0; i--) {
@@ -280,7 +283,6 @@ export class NetworkManager {
             this.core.hp = Math.min(this.core.maxHp, this.core.hp + coreEff.coreRegen * dt);
         }
 
-        // Boucliers locaux & Soin local
         const nodeMaxShield = new Map();
         const nodeRegen = new Map();
         const linkMaxShield = new Map();
@@ -325,8 +327,8 @@ export class NetworkManager {
         }
 
         for (const link of this.links) {
-            const mx = (link.a.x + link.b.x) / 2;
-            const my = (link.a.y + link.b.y) / 2;
+            const mx = (link.a.x + link.b.x) * 0.5;
+            const my = (link.a.y + link.b.y) * 0.5;
             const suppressed = this.isSuppressedByBoss(mx, my, enemies);
             link.maxShield = (link.powered && !suppressed) ? (linkMaxShield.get(link) || 0) : 0;
             if (link.maxShield === 0) link.shield = 0;
@@ -338,64 +340,59 @@ export class NetworkManager {
     draw(ctx, selectedNode = null) {
         const highVoltage = (this.skills.voltage || 0) > 0;
 
-        // 1. Murs
+        // 1. Murs (sans shadowBlur -> double passe néon ultra rapide)
         for (const link of this.links) {
-            ctx.save();
             ctx.beginPath();
             ctx.moveTo(link.a.x, link.a.y);
             ctx.lineTo(link.b.x, link.b.y);
 
             if (link.powered) {
-                ctx.strokeStyle = link.shield > 0 ? '#ffb703' : (highVoltage ? '#38bdf8' : CONFIG.WALL.COLOR);
-                ctx.shadowColor = ctx.strokeStyle;
-                ctx.shadowBlur = 10;
-                ctx.lineWidth = link.shield > 0 ? 4 : 3;
+                const color = link.shield > 0 ? '#ffb703' : (highVoltage ? '#38bdf8' : CONFIG.WALL.COLOR);
+                ctx.strokeStyle = color;
+                ctx.globalAlpha = 0.22;
+                ctx.lineWidth = link.shield > 0 ? 9 : 7;
+                ctx.stroke();
+
+                ctx.globalAlpha = 1;
+                ctx.lineWidth = link.shield > 0 ? 3.5 : 2.5;
+                ctx.stroke();
             } else {
+                ctx.globalAlpha = 1;
                 ctx.strokeStyle = CONFIG.WALL.OFFLINE_COLOR;
                 ctx.lineWidth = 2;
+                ctx.stroke();
             }
-            ctx.stroke();
-
-            if (link.powered) {
-                const px = link.a.x + (link.b.x - link.a.x) * link.pulseOffset;
-                const py = link.a.y + (link.b.y - link.a.y) * link.pulseOffset;
-                ctx.fillStyle = '#ffffff';
-                ctx.beginPath();
-                ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-                ctx.fill();
-            }
-            ctx.restore();
         }
+
+        // Impulsions électriques regroupées en un seul appel GPU
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        for (const link of this.links) {
+            if (!link.powered) continue;
+            const px = link.a.x + (link.b.x - link.a.x) * link.pulseOffset;
+            const py = link.a.y + (link.b.y - link.a.y) * link.pulseOffset;
+            ctx.rect(px - 2, py - 2, 4, 4);
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
 
         // 2. Structures
         for (const node of this.nodes) {
-            ctx.save();
             const color = node.powered ? node.color : '#475569';
-            ctx.strokeStyle = color;
-            ctx.fillStyle = '#07090e';
-            ctx.lineWidth = 3;
 
-            if (node.powered) {
-                ctx.shadowColor = color;
-                ctx.shadowBlur = 14;
-            }
-
+            ctx.beginPath();
             if (node.type === 'core') {
                 const s = node.radius;
-                ctx.fillRect(node.x - s, node.y - s, s * 2, s * 2);
-                ctx.strokeRect(node.x - s, node.y - s, s * 2, s * 2);
+                ctx.rect(node.x - s, node.y - s, s * 2, s * 2);
             } else if (node.type === 'generator') {
                 const r = node.radius;
-                ctx.beginPath();
                 ctx.moveTo(node.x, node.y - r);
                 ctx.lineTo(node.x + r, node.y);
                 ctx.lineTo(node.x, node.y + r);
                 ctx.lineTo(node.x - r, node.y);
                 ctx.closePath();
-                ctx.fill();
-                ctx.stroke();
             } else if (node.type === 'tesla') {
-                ctx.beginPath();
                 for (let i = 0; i < 6; i++) {
                     const a = (Math.PI / 3) * i - Math.PI / 6;
                     const px = node.x + Math.cos(a) * node.radius;
@@ -404,46 +401,65 @@ export class NetworkManager {
                     else ctx.lineTo(px, py);
                 }
                 ctx.closePath();
-                ctx.fill();
-                ctx.stroke();
             } else {
-                ctx.beginPath();
                 ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
-
-                if (node.type === 'repair') {
-                    ctx.beginPath();
-                    ctx.moveTo(node.x - 5, node.y); ctx.lineTo(node.x + 5, node.y);
-                    ctx.moveTo(node.x, node.y - 5); ctx.lineTo(node.x, node.y + 5);
-                    ctx.lineWidth = 2;
-                    ctx.stroke();
-                }
             }
 
+            ctx.fillStyle = '#05070d';
+            ctx.fill();
+
+            if (node.powered) {
+                ctx.strokeStyle = color;
+                ctx.globalAlpha = 0.25;
+                ctx.lineWidth = 8;
+                ctx.stroke();
+            }
+
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.6;
+            ctx.stroke();
+
+            // Détails internes
+            if (node.type === 'core') {
+                ctx.fillStyle = color;
+                ctx.fillRect(node.x - 6, node.y - 6, 12, 12);
+            } else if (node.type === 'repair') {
+                ctx.beginPath();
+                ctx.moveTo(node.x - 5, node.y); ctx.lineTo(node.x + 5, node.y);
+                ctx.moveTo(node.x, node.y - 5); ctx.lineTo(node.x, node.y + 5);
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            } else if (node.type === 'turret' || node.type === 'tesla' || node.type === 'generator') {
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Points de niveau
             if (node.level > 1) {
-                ctx.shadowBlur = 0;
                 ctx.fillStyle = '#ffffff';
                 for (let i = 0; i < node.level - 1; i++) {
-                    const offset = (i - (node.level - 2) / 2) * 7;
+                    const offset = (i - (node.level - 2) * 0.5) * 7;
                     ctx.beginPath();
-                    ctx.arc(node.x + offset, node.y - node.radius - 6, 2.5, 0, Math.PI * 2);
+                    ctx.arc(node.x + offset, node.y - node.radius - 6, 2.3, 0, Math.PI * 2);
                     ctx.fill();
                 }
             }
 
+            // Bouclier local
             if (node.shield > 0) {
                 ctx.beginPath();
                 ctx.arc(node.x, node.y, node.radius + 6, 0, Math.PI * 2);
                 ctx.strokeStyle = 'rgba(255, 183, 3, 0.65)';
                 ctx.lineWidth = 2;
-                ctx.shadowBlur = 0;
                 ctx.stroke();
             }
 
+            // Sélection & portée
             if (node === selectedNode) {
                 const eff = node.getEffectiveStats(this.prestige, this.skills);
-                ctx.shadowBlur = 0;
                 ctx.strokeStyle = '#ffffff';
                 ctx.lineWidth = 1.5;
                 ctx.setLineDash([4, 4]);
@@ -452,7 +468,7 @@ export class NetworkManager {
                 ctx.stroke();
 
                 if (eff.range > 0) {
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+                    ctx.strokeStyle = 'rgba(0, 243, 255, 0.25)';
                     ctx.beginPath();
                     ctx.arc(node.x, node.y, eff.range, 0, Math.PI * 2);
                     ctx.stroke();
@@ -460,16 +476,15 @@ export class NetworkManager {
                 ctx.setLineDash([]);
             }
 
+            // Barre de vie si endommagé
             if (node.hp < node.maxHp) {
                 const w = 26;
                 const ratio = Math.max(0, node.hp / node.maxHp);
-                ctx.shadowBlur = 0;
                 ctx.fillStyle = '#1e293b';
-                ctx.fillRect(node.x - w / 2, node.y + node.radius + 8, w, 4);
+                ctx.fillRect(node.x - w * 0.5, node.y + node.radius + 8, w, 4);
                 ctx.fillStyle = '#ff2a55';
-                ctx.fillRect(node.x - w / 2, node.y + node.radius + 8, w * ratio, 4);
+                ctx.fillRect(node.x - w * 0.5, node.y + node.radius + 8, w * ratio, 4);
             }
-            ctx.restore();
         }
     }
 
@@ -521,10 +536,20 @@ export class NetworkManager {
     }
 }
 
-export function distToSegment(px, py, x1, y1, x2, y2) {
-    const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
-    if (l2 === 0) return Math.hypot(px - x1, py - y1);
-    let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
-    t = Math.max(0, Math.min(1, t));
-    return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+// Distance au carré entre un point et un segment (sans Math.sqrt)
+export function distToSegmentSq(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const l2 = dx * dx + dy * dy;
+    if (l2 === 0) {
+        const dpx = px - x1;
+        const dpy = py - y1;
+        return dpx * dpx + dpy * dpy;
+    }
+    let t = ((px - x1) * dx + (py - y1) * dy) / l2;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const projX = px - (x1 + t * dx);
+    const projY = py - (y1 + t * dy);
+    return projX * projX + projY * projY;
 }

@@ -1,24 +1,29 @@
 import { CONFIG } from './config.js';
-import { NetworkManager, distToSegment } from './network.js';
+import { NetworkManager, distToSegmentSq } from './network.js';
 import { Enemy, Projectile, LightningBolt, Particle } from './entities.js';
 
 const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false });
 
 // UI
 const uiWave = document.getElementById('ui-wave');
 const uiPhaseLabel = document.getElementById('ui-phase-label');
 const uiPhaseValue = document.getElementById('ui-phase-value');
+const uiPhaseBar = document.getElementById('ui-phase-bar');
 const btnSkipPhase = document.getElementById('btn-skip-phase');
 const uiBits = document.getElementById('ui-bits');
 const uiEnergy = document.getElementById('ui-energy');
 const uiCoreHp = document.getElementById('ui-core-hp');
+const uiCoreBar = document.getElementById('ui-core-bar');
 const btnLabo = document.getElementById('btn-labo');
 const uiSpBadge = document.getElementById('ui-sp-badge');
+const btnResetCam = document.getElementById('btn-reset-cam');
 const btnPause = document.getElementById('btn-pause');
 const pauseBanner = document.getElementById('pause-banner');
 const nodeMenu = document.getElementById('node-menu');
 const nmTitle = document.getElementById('nm-title');
+const nmLevelBadge = document.getElementById('nm-level-badge');
+const nmHpBar = document.getElementById('nm-hp-bar');
 const nmStats = document.getElementById('nm-stats');
 const nmActions = document.getElementById('nm-actions');
 const laboModal = document.getElementById('labo-modal');
@@ -36,13 +41,14 @@ const buildBtns = document.querySelectorAll('.build-btn');
 // Sauvegardes
 const SAVE_KEY = 'neon_grid_save_v4';
 const META_KEY = 'neon_grid_meta_v4';
+const MAX_PARTICLES = 180;
 
 let meta = loadMeta();
 
 // État de la partie
 let network, enemies, projectiles, bolts, particles;
 let bits, kills, elapsedTime, isGameOver, isPaused;
-let wave, phase, compileTimer, waveQueue, spawnTimer, waveAngles;
+let wave, phase, compileTimer, compileMax, waveQueue, waveTotal, spawnTimer, waveAngles;
 let skillPoints, skills, seenEnemies;
 let selectedType = 'turret';
 let selectedNode = null;
@@ -51,6 +57,9 @@ let counts = { turret: 0, tesla: 0, generator: 0, repair: 0, pylon: 0 };
 let mouse = { x: 0, y: 0, inside: false };
 let camera = { x: 0, y: 0, zoom: 1.0, dragging: false, lastX: 0, lastY: 0 };
 let saveTimer = 0;
+
+// Cache DOM pour éviter les recalculs de style inutiles
+let uiCache = {};
 
 function loadMeta() {
     try {
@@ -85,6 +94,13 @@ function worldToScreen(wx, wy) {
     };
 }
 
+function spawnParticles(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+        if (particles.length >= MAX_PARTICLES) return;
+        particles.push(new Particle(x, y, color));
+    }
+}
+
 function getCompileDuration(w) {
     return Math.min(CONFIG.MAX_COMPILE_TIME, CONFIG.BASE_COMPILE_TIME + (w - 1) * CONFIG.COMPILE_TIME_STEP);
 }
@@ -107,13 +123,28 @@ function hasEnoughEnergy(type) {
     return (energy.used + cost) <= energy.max;
 }
 
-// Préparation d'une vague (angles d'attaque + file d'ennemis)
+function getEntityIcon(key, color) {
+    const icons = {
+        core: `<svg width="26" height="26" viewBox="0 0 28 28"><rect x="4" y="4" width="20" height="20" fill="none" stroke="${color}" stroke-width="2.5"/><rect x="10" y="10" width="8" height="8" fill="${color}"/></svg>`,
+        turret: `<svg width="26" height="26" viewBox="0 0 28 28"><circle cx="14" cy="14" r="10" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="14" cy="14" r="3.5" fill="${color}"/></svg>`,
+        tesla: `<svg width="26" height="26" viewBox="0 0 28 28"><polygon points="14,3 24,9 24,19 14,25 4,19 4,9" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="14" cy="14" r="3.5" fill="${color}"/></svg>`,
+        generator: `<svg width="26" height="26" viewBox="0 0 28 28"><polygon points="14,3 25,14 14,25 3,14" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="14" cy="14" r="3" fill="${color}"/></svg>`,
+        repair: `<svg width="26" height="26" viewBox="0 0 28 28"><circle cx="14" cy="14" r="10" fill="none" stroke="${color}" stroke-width="2.5"/><path d="M14 9v10M9 14h10" stroke="${color}" stroke-width="2.2"/></svg>`,
+        pylon: `<svg width="26" height="26" viewBox="0 0 28 28"><circle cx="14" cy="14" r="7" fill="none" stroke="${color}" stroke-width="2.5"/></svg>`,
+        hunter: `<svg width="26" height="26" viewBox="0 0 28 28"><polygon points="23,14 6,6 6,22" fill="none" stroke="${color}" stroke-width="2.3"/></svg>`,
+        scout: `<svg width="26" height="26" viewBox="0 0 28 28"><polygon points="24,14 5,7 10,14 5,21" fill="none" stroke="${color}" stroke-width="2.3"/></svg>`,
+        breaker: `<svg width="26" height="26" viewBox="0 0 28 28"><rect x="5" y="5" width="18" height="18" fill="none" stroke="${color}" stroke-width="2.5"/></svg>`,
+        disruptor: `<svg width="26" height="26" viewBox="0 0 28 28"><polygon points="14,3 24,9 24,19 14,25 4,19 4,9" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="14" cy="14" r="11" fill="none" stroke="#ff2a55" stroke-dasharray="3 3" stroke-width="1.5"/></svg>`
+    };
+    return icons[key] || '';
+}
+
 function prepareWave(w) {
     phase = 'compilation';
-    compileTimer = getCompileDuration(w);
+    compileMax = getCompileDuration(w);
+    compileTimer = compileMax;
     waveQueue = [];
 
-    // 1 secteur au départ, 2 secteurs à partir de la vague 4, 3 à partir de la vague 9
     const sectorCount = w >= 9 ? 3 : (w >= 4 ? 2 : 1);
     const baseAngle = Math.random() * Math.PI * 2;
     waveAngles = [];
@@ -121,7 +152,6 @@ function prepareWave(w) {
         waveAngles.push(baseAngle + (i * (Math.PI * 2 / sectorCount)) + (Math.random() - 0.5) * 0.4);
     }
 
-    // Composition intelligente de la vague
     const totalCount = 5 + w * 3;
     for (let i = 0; i < totalCount; i++) {
         const r = Math.random();
@@ -130,10 +160,10 @@ function prepareWave(w) {
         else waveQueue.push('hunter');
     }
 
-    // Boss Disrupteur toutes les 5 vagues
     if (w % 5 === 0) {
         waveQueue.push('disruptor');
     }
+    waveTotal = waveQueue.length;
 }
 
 function startIntrusion(bonusBits = 0) {
@@ -145,12 +175,37 @@ function startIntrusion(bonusBits = 0) {
     saveGame();
 }
 
+function selectBuildType(type) {
+    if (!isStructureUnlocked(type)) {
+        openLabo('skills');
+        return;
+    }
+    buildBtns.forEach(b => b.classList.toggle('active', b.dataset.type === type));
+    selectedType = type;
+    closeNodeMenu();
+}
+
+function setCachedText(key, el, text) {
+    if (uiCache[key] !== text) {
+        uiCache[key] = text;
+        el.textContent = text;
+    }
+}
+
 function updateBuildBar() {
     buildBtns.forEach(btn => {
         const type = btn.dataset.type;
         const struct = CONFIG.STRUCTURES[type];
         const unlocked = isStructureUnlocked(type);
+        const cost = getCost(type);
+        const unaffordable = unlocked && (bits < cost || !hasEnoughEnergy(type));
+        const stateKey = `${type}_${unlocked}_${unaffordable}_${cost}`;
+
+        if (uiCache[type] === stateKey) return;
+        uiCache[type] = stateKey;
+
         btn.classList.toggle('locked', !unlocked);
+        btn.classList.toggle('unaffordable', unaffordable);
 
         const titleEl = btn.querySelector('.btn-title');
         const descEl = btn.querySelector('.btn-desc');
@@ -158,52 +213,94 @@ function updateBuildBar() {
 
         if (unlocked) {
             titleEl.textContent = struct.name;
-            if (type === 'tesla') descEl.textContent = 'Arc x3 (-6 ⚡)';
-            if (type === 'repair') descEl.textContent = 'Soin local (-3 ⚡)';
-            costEl.textContent = getCost(type) + ' bits';
+            if (type === 'tesla') descEl.textContent = 'Arc x3 • -6 ⚡';
+            if (type === 'repair') descEl.textContent = 'Soin local • -3 ⚡';
         } else {
             titleEl.textContent = '🔒 ' + struct.name;
             descEl.textContent = 'Labo requis';
-            costEl.textContent = getCost(type) + ' bits';
         }
+        costEl.textContent = cost + ' bits';
     });
 }
 
 function updateUI() {
-    uiWave.textContent = wave;
-    uiBits.textContent = Math.floor(bits);
-    uiCoreHp.textContent = Math.max(0, Math.ceil((network.core.hp / network.core.maxHp) * 100)) + '%';
+    setCachedText('wave', uiWave, String(wave));
+    const floorBits = Math.floor(bits);
+    setCachedText('bits', uiBits, String(floorBits));
 
-    const energy = network.getEnergyStats();
-    uiEnergy.textContent = `${energy.used} / ${energy.max} ⚡`;
-    uiEnergy.classList.toggle('overload', energy.overloaded);
-
-    if (phase === 'compilation') {
-        uiPhaseLabel.textContent = 'COMPILATION';
-        uiPhaseLabel.className = 'label neon-green';
-        uiPhaseValue.textContent = Math.ceil(compileTimer) + 's';
-        btnSkipPhase.classList.remove('hidden');
-        const bonus = Math.max(2, Math.floor(compileTimer * 0.6));
-        btnSkipPhase.textContent = `ASSAUT (+${bonus}) ▶`;
-    } else {
-        uiPhaseLabel.textContent = 'INTRUSION';
-        uiPhaseLabel.className = 'label neon-red';
-        uiPhaseValue.textContent = (waveQueue.length + enemies.length) + ' rest.';
-        btnSkipPhase.classList.add('hidden');
+    const coreRatio = Math.max(0, network.core.hp / network.core.maxHp);
+    const corePct = Math.ceil(coreRatio * 100);
+    setCachedText('corePct', uiCoreHp, corePct + '%');
+    const coreBarClass = 'progress-fill ' + (corePct > 50 ? 'green' : (corePct > 25 ? 'amber' : 'red'));
+    if (uiCache.coreBarClass !== coreBarClass) {
+        uiCache.coreBarClass = coreBarClass;
+        uiCoreBar.className = coreBarClass;
+    }
+    const coreWidth = (coreRatio * 100).toFixed(1) + '%';
+    if (uiCache.coreWidth !== coreWidth) {
+        uiCache.coreWidth = coreWidth;
+        uiCoreBar.style.width = coreWidth;
     }
 
-    if (skillPoints > 0) {
-        uiSpBadge.textContent = skillPoints;
-        uiSpBadge.classList.remove('hidden');
+    const energy = network.getEnergyStats();
+    setCachedText('energy', uiEnergy, `${energy.used} / ${energy.max} ⚡`);
+    if (uiCache.overloaded !== energy.overloaded) {
+        uiCache.overloaded = energy.overloaded;
+        uiEnergy.classList.toggle('overload', energy.overloaded);
+    }
+
+    if (phase === 'compilation') {
+        setCachedText('phaseLabel', uiPhaseLabel, 'COMPILATION');
+        if (uiCache.phaseLabelClass !== 'label neon-green') {
+            uiCache.phaseLabelClass = 'label neon-green';
+            uiPhaseLabel.className = 'label neon-green';
+            uiPhaseBar.className = 'progress-fill green';
+            btnSkipPhase.classList.remove('hidden');
+        }
+        const secsLeft = Math.ceil(compileTimer);
+        setCachedText('phaseVal', uiPhaseValue, secsLeft + 's');
+        const bonus = Math.max(2, Math.floor(compileTimer * 0.6));
+        setCachedText('skipBtn', btnSkipPhase, `ASSAUT (+${bonus}) ▶`);
+
+        const pWidth = Math.max(0, (compileTimer / (compileMax || 20)) * 100).toFixed(1) + '%';
+        if (uiCache.phaseWidth !== pWidth) {
+            uiCache.phaseWidth = pWidth;
+            uiPhaseBar.style.width = pWidth;
+        }
     } else {
-        uiSpBadge.classList.add('hidden');
+        const remaining = waveQueue.length + enemies.length;
+        const total = Math.max(remaining, waveTotal || remaining);
+        setCachedText('phaseLabel', uiPhaseLabel, 'INTRUSION');
+        if (uiCache.phaseLabelClass !== 'label neon-red') {
+            uiCache.phaseLabelClass = 'label neon-red';
+            uiPhaseLabel.className = 'label neon-red';
+            uiPhaseBar.className = 'progress-fill red';
+            btnSkipPhase.classList.add('hidden');
+        }
+        setCachedText('phaseVal', uiPhaseValue, `${remaining}/${total}`);
+
+        const pWidth = Math.max(0, (remaining / total) * 100).toFixed(1) + '%';
+        if (uiCache.phaseWidth !== pWidth) {
+            uiCache.phaseWidth = pWidth;
+            uiPhaseBar.style.width = pWidth;
+        }
+    }
+
+    if (uiCache.sp !== skillPoints) {
+        uiCache.sp = skillPoints;
+        if (skillPoints > 0) {
+            uiSpBadge.textContent = skillPoints;
+            uiSpBadge.classList.remove('hidden');
+        } else {
+            uiSpBadge.classList.add('hidden');
+        }
     }
 
     updateBuildBar();
     if (selectedNode) updateNodeMenuState();
 }
 
-// --- LABO (Compétences, Arsenal, Codex) ---
+// --- LABO ---
 function openLabo(tab = activeLaboTab) {
     activeLaboTab = tab;
     closeNodeMenu();
@@ -232,24 +329,32 @@ function renderLabo() {
             for (const sk of branch.skills) {
                 const lvl = skills[sk.id] || 0;
                 const maxed = lvl >= sk.max;
+
+                let pipsHtml = '<div class="sc-pips">';
+                for (let p = 0; p < sk.max; p++) {
+                    pipsHtml += `<span class="pip ${p < lvl ? 'filled' : ''}"></span>`;
+                }
+                pipsHtml += '</div>';
+
                 const card = document.createElement('div');
                 card.className = 'skill-card' + (maxed ? ' maxed' : '');
                 card.innerHTML = `
-                    <div class="sc-head"><span>${sk.name}</span><span>${lvl}/${sk.max}</span></div>
+                    <div class="sc-head"><span>${sk.name}</span>${pipsHtml}</div>
                     <div class="sc-desc">${sk.desc}</div>
                 `;
                 const btn = document.createElement('button');
                 btn.className = 'sc-btn';
                 if (maxed) {
-                    btn.textContent = 'ACQUIS';
+                    btn.textContent = 'COMPÉTENCE ACQUISE';
                     btn.disabled = true;
                 } else {
-                    btn.textContent = `Rechercher (${sk.cost} PS)`;
+                    btn.textContent = `RECHERCHER • ${sk.cost} PS`;
                     btn.disabled = skillPoints < sk.cost;
                     btn.onclick = () => {
                         if (skillPoints >= sk.cost) {
                             skillPoints -= sk.cost;
                             skills[sk.id] = lvl + 1;
+                            uiCache = {};
                             saveGame();
                             renderLabo();
                             updateUI();
@@ -272,16 +377,19 @@ function renderLabo() {
             card.className = 'info-card' + (!unlocked ? ' locked-card' : '');
             const tag = unlocked
                 ? (st.energyCost ? `-${st.energyCost} ⚡` : (st.energyProvide ? `+${st.energyProvide} ⚡` : '0 ⚡'))
-                : '🔒 VERROUILLÉ';
+                : 'VERROUILLÉ';
 
             card.innerHTML = `
-                <div class="ic-header">
-                    <span style="color:${st.color}">${st.name}</span>
-                    <span class="ic-tag">${tag}</span>
-                </div>
-                <div class="ic-body">
-                    ${st.desc}
-                    ${!unlocked ? `<div class="ic-weakness" style="color:#ffb703">Condition : ${st.unlockText}</div>` : ''}
+                <div class="ic-icon-box">${getEntityIcon(key, unlocked ? st.color : '#64748b')}</div>
+                <div class="ic-main">
+                    <div class="ic-header">
+                        <span style="color:${st.color}">${st.name}</span>
+                        <span class="ic-tag">${tag}</span>
+                    </div>
+                    <div class="ic-body">
+                        ${st.desc}
+                        ${!unlocked ? `<div class="ic-weakness" style="color:#ffb703;border-color:#ffb703;background:rgba(255,183,3,0.08)">Requis : ${st.unlockText}</div>` : ''}
+                    </div>
                 </div>
             `;
             grid.appendChild(card);
@@ -298,18 +406,24 @@ function renderLabo() {
 
             if (!seen) {
                 card.innerHTML = `
-                    <div class="ic-header"><span>??? ENTITÉ INCONNUE</span><span class="ic-tag">NON RENCONTRÉ</span></div>
-                    <div class="ic-body">Survivez aux vagues suivantes pour analyser cette menace.</div>
+                    <div class="ic-icon-box"><span style="color:#64748b;font-weight:700">?</span></div>
+                    <div class="ic-main">
+                        <div class="ic-header"><span>ENTITÉ INCONNUE</span><span class="ic-tag">NON ANALYSÉ</span></div>
+                        <div class="ic-body">Survivez aux vagues suivantes pour identifier cette menace.</div>
+                    </div>
                 `;
             } else {
                 card.innerHTML = `
-                    <div class="ic-header">
-                        <span style="color:${en.color}">${en.name}</span>
-                        <span class="ic-tag">${en.armored ? 'BLINDÉ' : 'LÉGER'} | +${en.reward} bits</span>
-                    </div>
-                    <div class="ic-body">
-                        ${en.desc}
-                        <div class="ic-weakness">Analyse tactique : ${en.weakness}</div>
+                    <div class="ic-icon-box">${getEntityIcon(key, en.color)}</div>
+                    <div class="ic-main">
+                        <div class="ic-header">
+                            <span style="color:${en.color}">${en.name}</span>
+                            <span class="ic-tag">${en.armored ? 'BLINDÉ' : 'LÉGER'} • +${en.reward} bits</span>
+                        </div>
+                        <div class="ic-body">
+                            ${en.desc}
+                            <div class="ic-weakness">Contre : ${en.weakness}</div>
+                        </div>
                     </div>
                 `;
             }
@@ -319,13 +433,15 @@ function renderLabo() {
     }
 }
 
-// --- Menu contextuel sur une structure ---
+// --- Menu contextuel ---
 function openNodeMenu(node) {
     selectedNode = node;
+    uiCache.nmStats = '';
     nodeMenu.classList.remove('hidden');
+    nodeMenu.style.borderColor = node.color;
     const pos = worldToScreen(node.x, node.y);
-    const left = Math.min(window.innerWidth - 255, Math.max(15, pos.x + 24));
-    const top = Math.min(window.innerHeight - 250, Math.max(80, pos.y - 40));
+    const left = Math.min(window.innerWidth - 262, Math.max(15, pos.x + 24));
+    const top = Math.min(window.innerHeight - 260, Math.max(82, pos.y - 40));
     nodeMenu.style.left = `${left}px`;
     nodeMenu.style.top = `${top}px`;
     renderNodeMenu();
@@ -342,18 +458,22 @@ function updateNodeMenuState() {
         return;
     }
     const eff = selectedNode.getEffectiveStats(meta.upgrades, skills);
-    let statText = `PV : ${Math.ceil(selectedNode.hp)} / ${selectedNode.maxHp}`;
-    if (eff.damage > 0) statText += `<br>Dégâts : ${Math.round(eff.damage)} | Cadence : ${eff.fireRate.toFixed(1)}/s`;
-    if (eff.energyProvide > 0) statText += `<br>Énergie : +${eff.energyProvide} ⚡`;
-    if (eff.repairRate > 0) statText += `<br>Soin local : +${Math.round(eff.repairRate)} PV/s`;
-    nmStats.innerHTML = statText;
+    const hpRatio = Math.max(0, selectedNode.hp / selectedNode.maxHp);
+    nmHpBar.style.width = (hpRatio * 100).toFixed(1) + '%';
+    nmHpBar.className = 'progress-fill ' + (hpRatio > 0.5 ? 'cyan' : 'red');
+
+    let statText = `Intégrité : <strong>${Math.ceil(selectedNode.hp)} / ${selectedNode.maxHp}</strong>`;
+    if (eff.damage > 0) statText += `<br>Dégâts : <strong>${Math.round(eff.damage)}</strong> • Cadence : <strong>${eff.fireRate.toFixed(1)}/s</strong>`;
+    if (eff.energyProvide > 0) statText += `<br>Flux fourni : <strong>+${eff.energyProvide} ⚡</strong>`;
+    if (eff.repairRate > 0) statText += `<br>Soin local : <strong>+${Math.round(eff.repairRate)} PV/s</strong>`;
+
+    if (uiCache.nmStats !== statText) {
+        uiCache.nmStats = statText;
+        nmStats.innerHTML = statText;
+    }
 
     nmActions.querySelectorAll('.nm-btn[data-cost]').forEach(btn => {
-        if (btn.dataset.locked === '1') {
-            btn.disabled = true;
-        } else {
-            btn.disabled = bits < Number(btn.dataset.cost);
-        }
+        btn.disabled = btn.dataset.locked === '1' || bits < Number(btn.dataset.cost);
     });
 }
 
@@ -364,11 +484,12 @@ function renderNodeMenu() {
     }
 
     const base = CONFIG.STRUCTURES[selectedNode.type];
-    const specLabel = selectedNode.spec ? ` [${CONFIG.TURRET_SPECS[selectedNode.spec].name}]` : '';
-    nmTitle.textContent = `${base.name} Niv.${selectedNode.level}${specLabel}`;
+    const specLabel = selectedNode.spec ? ` • ${CONFIG.TURRET_SPECS[selectedNode.spec].name}` : '';
+    nmTitle.textContent = base.name;
+    nmTitle.style.color = selectedNode.color;
+    nmLevelBadge.textContent = `NIV. ${selectedNode.level}${specLabel}`;
     nmActions.innerHTML = '';
 
-    // 1. Amélioration / Spécialisation
     if (selectedNode.level < 3) {
         const upgCost = base.upgradeCosts[selectedNode.level - 1];
         if (selectedNode.type === 'turret' && selectedNode.level === 2) {
@@ -414,7 +535,6 @@ function renderNodeMenu() {
         }
     }
 
-    // 2. Réparer
     if (selectedNode.hp < selectedNode.maxHp) {
         const missing = selectedNode.maxHp - selectedNode.hp;
         const repairCost = Math.max(5, Math.ceil(missing * 0.25));
@@ -435,7 +555,6 @@ function renderNodeMenu() {
         nmActions.appendChild(btn);
     }
 
-    // 3. Démanteler
     if (selectedNode.type !== 'core') {
         const refundRatio = 0.5 + (skills.recycle || 0) * 0.25;
         const refund = Math.floor((selectedNode.investedBits || base.baseCost) * refundRatio);
@@ -487,7 +606,7 @@ function saveGame() {
     if (isGameOver || !network) return;
     const data = {
         bits, kills, elapsedTime, counts,
-        wave, phase, compileTimer, waveQueue, waveAngles,
+        wave, phase, compileTimer, compileMax, waveQueue, waveTotal, waveAngles,
         skillPoints, skills, seenEnemies,
         network: network.serialize(),
         enemies: enemies.map(e => e.serialize())
@@ -515,11 +634,13 @@ function loadGame() {
         elapsedTime = data.elapsedTime;
         wave = data.wave || 1;
         phase = data.phase || 'compilation';
-        compileTimer = data.compileTimer ?? getCompileDuration(wave);
+        compileMax = data.compileMax || getCompileDuration(wave);
+        compileTimer = data.compileTimer ?? compileMax;
         waveQueue = data.waveQueue || [];
+        enemies = (data.enemies || []).map(e => Enemy.deserialize(e));
+        waveTotal = data.waveTotal || (waveQueue.length + enemies.length);
         waveAngles = data.waveAngles || [0];
         counts = Object.assign({ turret: 0, tesla: 0, generator: 0, repair: 0, pylon: 0 }, data.counts);
-        enemies = (data.enemies || []).map(e => Enemy.deserialize(e));
         return true;
     } catch (e) {
         clearSave();
@@ -543,6 +664,7 @@ function initGame(forceNew = false) {
     projectiles = [];
     bolts = [];
     particles = [];
+    uiCache = {};
     spawnTimer = 0.5;
     saveTimer = 0;
     camera = { x: 0, y: 0, zoom: 1.0, dragging: false, lastX: 0, lastY: 0 };
@@ -575,6 +697,14 @@ function initGame(forceNew = false) {
 
 // --- Événements ---
 btnPause.addEventListener('click', (e) => { e.stopPropagation(); setPaused(!isPaused); });
+btnResetCam.addEventListener('click', (e) => {
+    e.stopPropagation();
+    camera.x = 0;
+    camera.y = 0;
+    camera.zoom = 1.0;
+    if (selectedNode) openNodeMenu(selectedNode);
+});
+
 btnSkipPhase.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!isPaused && phase === 'compilation') {
@@ -591,15 +721,22 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => openLabo(btn.dataset.tab));
 });
 
+const BUILD_HOTKEYS = ['turret', 'tesla', 'generator', 'repair', 'pylon'];
+
 window.addEventListener('keydown', (e) => {
+    if (isGameOver) return;
     if (e.key === 'Tab') {
         e.preventDefault();
-        if (isGameOver) return;
         if (laboModal.classList.contains('hidden')) openLabo();
         else closeLabo();
     } else if (e.key === 'Escape') {
         closeLabo();
         closeNodeMenu();
+    } else if (e.key === ' ' && laboModal.classList.contains('hidden')) {
+        e.preventDefault();
+        setPaused(!isPaused);
+    } else if (['1', '2', '3', '4', '5'].includes(e.key) && laboModal.classList.contains('hidden')) {
+        selectBuildType(BUILD_HOTKEYS[Number(e.key) - 1]);
     }
 });
 
@@ -609,15 +746,7 @@ nodeMenu.addEventListener('click', (e) => e.stopPropagation());
 buildBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const type = btn.dataset.type;
-        if (!isStructureUnlocked(type)) {
-            openLabo('skills');
-            return;
-        }
-        buildBtns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        selectedType = type;
-        closeNodeMenu();
+        selectBuildType(btn.dataset.type);
     });
 });
 
@@ -681,9 +810,7 @@ canvas.addEventListener('click', (e) => {
     if (network.addNode(world.x, world.y, selectedType, cost)) {
         bits -= cost;
         counts[selectedType]++;
-        for (let i = 0; i < 8; i++) {
-            particles.push(new Particle(world.x, world.y, CONFIG.STRUCTURES[selectedType].color));
-        }
+        spawnParticles(world.x, world.y, CONFIG.STRUCTURES[selectedType].color, 8);
         updateUI();
         saveGame();
     }
@@ -695,7 +822,7 @@ function spawnFromWaveQueue() {
     if (!seenEnemies.includes(type)) seenEnemies.push(type);
 
     const sectorAngle = waveAngles[Math.floor(Math.random() * waveAngles.length)];
-    const spread = (Math.random() - 0.5) * 0.55; // Cône d'attaque autour du secteur annoncé
+    const spread = (Math.random() - 0.5) * 0.55;
     const angle = sectorAngle + spread;
     const dist = (Math.hypot(canvas.width / 2, canvas.height / 2) / camera.zoom) + 80;
 
@@ -715,8 +842,9 @@ function killEnemy(index) {
     const bitsMult = 1 + (meta.upgrades.bits || 0) * 0.10;
     bits += e.reward * bitsMult;
     kills++;
-    for (let k = 0; k < 6; k++) particles.push(new Particle(e.x, e.y, e.color));
-    enemies.splice(index, 1);
+    spawnParticles(e.x, e.y, e.color, 5);
+    enemies[index] = enemies[enemies.length - 1];
+    enemies.pop();
 }
 
 function update(dt) {
@@ -732,7 +860,6 @@ function update(dt) {
         saveTimer = 0;
     }
 
-    // Gestion du cycle Compilation / Intrusion
     if (phase === 'compilation') {
         compileTimer -= dt;
         if (compileTimer <= 0) {
@@ -746,7 +873,6 @@ function update(dt) {
                 spawnTimer = Math.max(0.28, 1.15 - wave * 0.04);
             }
         } else if (enemies.length === 0) {
-            // Fin de vague -> récompense +1 Point Système et nouvelle Compilation
             skillPoints++;
             wave++;
             prepareWave(wave);
@@ -754,7 +880,6 @@ function update(dt) {
         }
     }
 
-    // Tir automatique
     const energy = network.getEnergyStats();
     const fireRateMult = energy.overloaded ? 0.5 : 1.0;
 
@@ -766,12 +891,14 @@ function update(dt) {
         node.fireCooldown -= dt;
         if (node.fireCooldown <= 0) {
             let closest = null;
-            let minDist = eff.range;
+            let minDistSq = eff.range * eff.range;
 
             for (const e of enemies) {
-                const d = Math.hypot(e.x - node.x, e.y - node.y);
-                if (d < minDist) {
-                    minDist = d;
+                const dx = e.x - node.x;
+                const dy = e.y - node.y;
+                const dSq = dx * dx + dy * dy;
+                if (dSq < minDistSq) {
+                    minDistSq = dSq;
                     closest = e;
                 }
             }
@@ -781,14 +908,17 @@ function update(dt) {
                     const hit = [closest];
                     const pts = [{ x: node.x, y: node.y }, { x: closest.x, y: closest.y }];
                     let curr = closest;
+                    const chainRangeSq = eff.chainRange * eff.chainRange;
 
                     for (let c = 1; c < eff.chainCount; c++) {
                         let next = null;
-                        let bestD = eff.chainRange;
+                        let bestDSq = chainRangeSq;
                         for (const e of enemies) {
                             if (hit.includes(e)) continue;
-                            const d = Math.hypot(e.x - curr.x, e.y - curr.y);
-                            if (d < bestD) { bestD = d; next = e; }
+                            const dx = e.x - curr.x;
+                            const dy = e.y - curr.y;
+                            const dSq = dx * dx + dy * dy;
+                            if (dSq < bestDSq) { bestDSq = dSq; next = e; }
                         }
                         if (!next) break;
                         hit.push(next);
@@ -799,7 +929,7 @@ function update(dt) {
                     bolts.push(new LightningBolt(pts, eff.color));
                     for (const target of hit) {
                         applyDamageToEnemy(target, eff.damage);
-                        particles.push(new Particle(target.x, target.y, eff.color));
+                        spawnParticles(target.x, target.y, eff.color, 3);
                     }
                     for (let j = enemies.length - 1; j >= 0; j--) {
                         if (enemies[j].hp <= 0) killEnemy(j);
@@ -816,17 +946,25 @@ function update(dt) {
         }
     }
 
-    // Projectiles
+    // Projectiles (suppression O(1))
     for (let i = projectiles.length - 1; i >= 0; i--) {
         const p = projectiles[i];
         p.update(dt);
-        if (p.life <= 0) { projectiles.splice(i, 1); continue; }
+        if (p.life <= 0) {
+            projectiles[i] = projectiles[projectiles.length - 1];
+            projectiles.pop();
+            continue;
+        }
         for (let j = enemies.length - 1; j >= 0; j--) {
             const e = enemies[j];
-            if (Math.hypot(p.x - e.x, p.y - e.y) < e.radius + 5) {
+            const hitR = e.radius + 5;
+            const dx = p.x - e.x;
+            const dy = p.y - e.y;
+            if (dx * dx + dy * dy < hitR * hitR) {
                 applyDamageToEnemy(e, p.damage);
-                particles.push(new Particle(p.x, p.y, p.color));
-                projectiles.splice(i, 1);
+                spawnParticles(p.x, p.y, p.color, 3);
+                projectiles[i] = projectiles[projectiles.length - 1];
+                projectiles.pop();
                 if (e.hp <= 0) killEnemy(j);
                 break;
             }
@@ -836,7 +974,10 @@ function update(dt) {
     // Éclairs Tesla
     for (let i = bolts.length - 1; i >= 0; i--) {
         bolts[i].update(dt);
-        if (bolts[i].life <= 0) bolts.splice(i, 1);
+        if (bolts[i].life <= 0) {
+            bolts[i] = bolts[bolts.length - 1];
+            bolts.pop();
+        }
     }
 
     // Ennemis & Câbles Haute Tension
@@ -847,7 +988,10 @@ function update(dt) {
         let blocked = false;
 
         for (const node of network.nodes) {
-            if (Math.hypot(e.x - node.x, e.y - node.y) < e.radius + node.radius + 2) {
+            const hitR = e.radius + node.radius + 2;
+            const dx = e.x - node.x;
+            const dy = e.y - node.y;
+            if (dx * dx + dy * dy < hitR * hitR) {
                 node.takeDamage(e.damage * dt);
                 blocked = true;
                 break;
@@ -855,8 +999,10 @@ function update(dt) {
         }
 
         if (!blocked) {
+            const wallR = e.radius + 4;
+            const wallRSq = wallR * wallR;
             for (const link of network.links) {
-                if (distToSegment(e.x, e.y, link.a.x, link.a.y, link.b.x, link.b.y) < e.radius + 4) {
+                if (distToSegmentSq(e.x, e.y, link.a.x, link.a.y, link.b.x, link.b.y) < wallRSq) {
                     link.takeDamage(e.damage * dt);
                     if (link.powered && voltageDmg > 0) {
                         e.hp -= voltageDmg * dt;
@@ -879,13 +1025,15 @@ function update(dt) {
         }
     }
 
-    // Particules
+    // Particules (suppression O(1))
     for (let i = particles.length - 1; i >= 0; i--) {
         particles[i].update(dt);
-        if (particles[i].life <= 0) particles.splice(i, 1);
+        if (particles[i].life <= 0) {
+            particles[i] = particles[particles.length - 1];
+            particles.pop();
+        }
     }
 
-    // Game Over
     if (network.core.hp <= 0) {
         isGameOver = true;
         closeNodeMenu();
@@ -908,32 +1056,27 @@ function update(dt) {
     updateUI();
 }
 
-// Radar périphérique indiquant les secteurs de la prochaine vague
 function drawRadarIndicators() {
     if (!waveAngles || waveAngles.length === 0) return;
     const cx = canvas.width / 2 + camera.x;
     const cy = canvas.height / 2 + camera.y;
     const radius = Math.min(canvas.width, canvas.height) * 0.43;
 
-    ctx.save();
+    ctx.strokeStyle = phase === 'compilation' ? 'rgba(255, 42, 85, 0.8)' : 'rgba(255, 42, 85, 0.28)';
+    ctx.lineWidth = 4;
+    ctx.fillStyle = '#ff2a55';
+
     for (const angle of waveAngles) {
         ctx.beginPath();
         ctx.arc(cx, cy, radius, angle - 0.28, angle + 0.28);
-        ctx.strokeStyle = phase === 'compilation' ? 'rgba(255, 42, 85, 0.75)' : 'rgba(255, 42, 85, 0.25)';
-        ctx.shadowColor = '#ff2a55';
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 4;
         ctx.stroke();
 
-        // Flèche directionnelle sur le radar
         const tx = cx + Math.cos(angle) * (radius - 12);
         const ty = cy + Math.sin(angle) * (radius - 12);
-        ctx.fillStyle = '#ff2a55';
         ctx.beginPath();
         ctx.arc(tx, ty, 4, 0, Math.PI * 2);
         ctx.fill();
     }
-    ctx.restore();
 }
 
 function drawPreview() {
@@ -947,28 +1090,27 @@ function drawPreview() {
     const isValid = connections !== null && canAfford && enoughEnergy;
     const stats = CONFIG.STRUCTURES[selectedType];
 
-    ctx.save();
     if (connections) {
         ctx.setLineDash([6, 6]);
         if (isValid) {
             ctx.strokeStyle = selectedType === 'generator' ? 'rgba(255, 183, 3, 0.85)'
                 : selectedType === 'repair' ? 'rgba(52, 211, 153, 0.85)'
-                : 'rgba(0, 243, 255, 0.7)';
+                : 'rgba(0, 243, 255, 0.75)';
         } else {
-            ctx.strokeStyle = 'rgba(255, 42, 85, 0.6)';
+            ctx.strokeStyle = 'rgba(255, 42, 85, 0.65)';
         }
         ctx.lineWidth = 2;
+        ctx.beginPath();
         for (const target of connections) {
-            ctx.beginPath();
             ctx.moveTo(mouse.x, mouse.y);
             ctx.lineTo(target.x, target.y);
-            ctx.stroke();
         }
+        ctx.stroke();
     }
 
     if (stats.range) {
         ctx.setLineDash([4, 8]);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
         ctx.beginPath();
         ctx.arc(mouse.x, mouse.y, stats.range, 0, Math.PI * 2);
         ctx.stroke();
@@ -980,19 +1122,18 @@ function drawPreview() {
     ctx.beginPath();
     ctx.arc(mouse.x, mouse.y, stats.radius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.restore();
 }
 
 function draw() {
-    ctx.fillStyle = '#07090e';
+    ctx.fillStyle = '#05070d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.save();
     ctx.translate(canvas.width / 2 + camera.x, canvas.height / 2 + camera.y);
     ctx.scale(camera.zoom, camera.zoom);
 
-    // Grille de fond
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+    // Grille de fond regroupée en 1 seul appel stroke()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
     ctx.lineWidth = 1 / camera.zoom;
     const step = 60;
     const halfW = (canvas.width / 2 + Math.abs(camera.x)) / camera.zoom + step;
@@ -1000,19 +1141,34 @@ function draw() {
     const startX = Math.floor(-halfW / step) * step;
     const startY = Math.floor(-halfH / step) * step;
 
+    ctx.beginPath();
     for (let x = startX; x < halfW; x += step) {
-        ctx.beginPath(); ctx.moveTo(x, -halfH); ctx.lineTo(x, halfH); ctx.stroke();
+        ctx.moveTo(x, -halfH);
+        ctx.lineTo(x, halfH);
     }
     for (let y = startY; y < halfH; y += step) {
-        ctx.beginPath(); ctx.moveTo(-halfW, y); ctx.lineTo(halfW, y); ctx.stroke();
+        ctx.moveTo(-halfW, y);
+        ctx.lineTo(halfW, y);
     }
+    ctx.stroke();
+
+    // Cercles tactiques concentriques en 1 seul appel stroke()
+    ctx.strokeStyle = 'rgba(0, 243, 255, 0.045)';
+    ctx.beginPath();
+    for (let r = 155; r <= 620; r += 155) {
+        ctx.moveTo(r, 0);
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+    }
+    ctx.stroke();
 
     network.draw(ctx, selectedNode);
     drawPreview();
-    enemies.forEach(e => e.draw(ctx));
-    projectiles.forEach(p => p.draw(ctx));
-    bolts.forEach(b => b.draw(ctx));
-    particles.forEach(p => p.draw(ctx));
+
+    for (let i = 0; i < enemies.length; i++) enemies[i].draw(ctx);
+    for (let i = 0; i < projectiles.length; i++) projectiles[i].draw(ctx);
+    for (let i = 0; i < bolts.length; i++) bolts[i].draw(ctx);
+    for (let i = 0; i < particles.length; i++) particles[i].draw(ctx);
+    ctx.globalAlpha = 1;
 
     ctx.restore();
 

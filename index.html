@@ -3,84 +3,129 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NEON GRID - Tactical Defense</title>
+    <title>NEON GRID — Tactical Defense</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <canvas id="gameCanvas"></canvas>
 
-    <!-- HUD Haut -->
-    <div id="hud-top">
-        <div class="stat-box">
-            <span class="label">VAGUE</span>
-            <span id="ui-wave" class="value neon-cyan">1</span>
-        </div>
-        <div class="stat-box phase-box">
-            <span id="ui-phase-label" class="label neon-green">COMPILATION</span>
-            <span id="ui-phase-value" class="value">20s</span>
-        </div>
-        <button id="btn-skip-phase" title="Lancer la vague immédiatement">ASSAUT ▶</button>
-        <div class="divider"></div>
-        <div class="stat-box">
-            <span class="label">BITS</span>
-            <span id="ui-bits" class="value neon-cyan">60</span>
-        </div>
-        <div class="stat-box">
-            <span class="label">ÉNERGIE</span>
-            <span id="ui-energy" class="value neon-amber">0 / 10 ⚡</span>
-        </div>
-        <div class="stat-box">
-            <span class="label">NOYAU</span>
-            <span id="ui-core-hp" class="value neon-green">100%</span>
-        </div>
-        <div class="divider"></div>
-        <button id="btn-labo" title="Ouvrir le Labo Système (Tab)">
-            LABO <span id="ui-sp-badge" class="sp-badge hidden">0</span>
-        </button>
-        <button id="btn-pause" title="Mettre en pause">⏸</button>
-    </div>
+    <!-- HUD Haut : Télémétrie Tactique -->
+    <header id="hud-top">
+        <div class="hud-group">
+            <div class="stat-box">
+                <span class="label">VAGUE</span>
+                <span id="ui-wave" class="value neon-cyan">1</span>
+            </div>
 
-    <!-- Bandeau Pause / Alerte -->
-    <div id="pause-banner" class="hidden">PAUSE</div>
+            <div class="phase-container">
+                <div class="phase-top">
+                    <span id="ui-phase-label" class="label neon-green">COMPILATION</span>
+                    <span id="ui-phase-value" class="mono-val">20s</span>
+                </div>
+                <div class="progress-track">
+                    <div id="ui-phase-bar" class="progress-fill green"></div>
+                </div>
+            </div>
+
+            <button id="btn-skip-phase" title="Lancer l'assaut immédiatement">ASSAUT ▶</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="hud-group">
+            <div class="stat-box">
+                <span class="label">BITS</span>
+                <span id="ui-bits" class="value neon-cyan">60</span>
+            </div>
+
+            <div class="stat-box">
+                <span class="label">ÉNERGIE</span>
+                <span id="ui-energy" class="value neon-amber">0 / 10 ⚡</span>
+            </div>
+
+            <div class="core-container">
+                <div class="phase-top">
+                    <span class="label">NOYAU</span>
+                    <span id="ui-core-hp" class="mono-val neon-green">100%</span>
+                </div>
+                <div class="progress-track">
+                    <div id="ui-core-bar" class="progress-fill green"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="hud-group controls-group">
+            <button id="btn-labo" title="Ouvrir le Labo Système (Tab)">
+                <span class="btn-icon">◈</span> LABO
+                <span id="ui-sp-badge" class="sp-badge hidden">0</span>
+            </button>
+            <button id="btn-reset-cam" class="icon-btn" title="Recentrer la caméra">⌖</button>
+            <button id="btn-pause" class="icon-btn" title="Pause (Espace)">⏸</button>
+        </div>
+    </header>
+
+    <!-- Bandeau Pause -->
+    <div id="pause-banner" class="hidden">SIMULATION EN PAUSE</div>
 
     <!-- Menu contextuel d'amélioration (clic sur une structure) -->
-    <div id="node-menu" class="hidden">
+    <aside id="node-menu" class="hidden">
         <div class="nm-header">
-            <span id="nm-title">Tourelle Niv. 1</span>
-            <button id="nm-close">✕</button>
+            <div>
+                <span id="nm-title">Tourelle</span>
+                <span id="nm-level-badge" class="lvl-pill">NIV. 1</span>
+            </div>
+            <button id="nm-close" title="Fermer">✕</button>
+        </div>
+        <div class="progress-track small-track">
+            <div id="nm-hp-bar" class="progress-fill cyan"></div>
         </div>
         <div id="nm-stats" class="nm-stats"></div>
         <div id="nm-actions" class="nm-actions"></div>
-    </div>
+    </aside>
 
-    <!-- Barre de construction (Bas) -->
-    <div id="hud-bottom">
-        <button class="build-btn active" data-type="turret">
-            <span class="btn-title neon-cyan">Tourelle</span>
-            <span class="btn-desc">Tir auto (-4 ⚡)</span>
-            <span class="btn-cost" id="cost-turret">25 bits</span>
-        </button>
-        <button class="build-btn locked" data-type="tesla">
-            <span class="btn-title neon-blue">🔒 Tesla</span>
-            <span class="btn-desc">Labo requis</span>
-            <span class="btn-cost" id="cost-tesla">45 bits</span>
-        </button>
-        <button class="build-btn" data-type="generator">
-            <span class="btn-title neon-amber">Générateur</span>
-            <span class="btn-desc">+12 ⚡ & Bouclier</span>
-            <span class="btn-cost" id="cost-generator">40 bits</span>
-        </button>
-        <button class="build-btn locked" data-type="repair">
-            <span class="btn-title neon-mint">🔒 Réparateur</span>
-            <span class="btn-desc">Labo requis</span>
-            <span class="btn-cost" id="cost-repair">35 bits</span>
-        </button>
-        <button class="build-btn" data-type="pylon">
-            <span class="btn-title neon-purple">Relais</span>
-            <span class="btn-desc">Étend les murs (0 ⚡)</span>
-            <span class="btn-cost" id="cost-pylon">15 bits</span>
-        </button>
-    </div>
+    <!-- Dock de construction (Bas) -->
+    <footer id="hud-bottom">
+        <div class="dock-bar">
+            <button class="build-btn active" data-type="turret" data-accent="cyan">
+                <span class="hotkey">1</span>
+                <span class="btn-title">Tourelle</span>
+                <span class="btn-desc">Tir auto • -4 ⚡</span>
+                <span class="btn-cost" id="cost-turret">25 bits</span>
+            </button>
+            <button class="build-btn locked" data-type="tesla" data-accent="blue">
+                <span class="hotkey">2</span>
+                <span class="btn-title">🔒 Tesla</span>
+                <span class="btn-desc">Labo requis</span>
+                <span class="btn-cost" id="cost-tesla">45 bits</span>
+            </button>
+            <button class="build-btn" data-type="generator" data-accent="amber">
+                <span class="hotkey">3</span>
+                <span class="btn-title">Générateur</span>
+                <span class="btn-desc">+12 ⚡ • Bouclier</span>
+                <span class="btn-cost" id="cost-generator">40 bits</span>
+            </button>
+            <button class="build-btn locked" data-type="repair" data-accent="mint">
+                <span class="hotkey">4</span>
+                <span class="btn-title">🔒 Réparateur</span>
+                <span class="btn-desc">Labo requis</span>
+                <span class="btn-cost" id="cost-repair">35 bits</span>
+            </button>
+            <button class="build-btn" data-type="pylon" data-accent="purple">
+                <span class="hotkey">5</span>
+                <span class="btn-title">Relais</span>
+                <span class="btn-desc">Étend réseau • 0 ⚡</span>
+                <span class="btn-cost" id="cost-pylon">15 bits</span>
+            </button>
+        </div>
+        <div class="controls-hint">
+            Molette : Zoom &nbsp;•&nbsp; Clic droit : Déplacer &nbsp;•&nbsp; Clic structure : Améliorer &nbsp;•&nbsp; Tab : Labo
+        </div>
+    </footer>
 
     <!-- Modale LABO (Compétences / Arsenal / Codex) -->
     <div id="labo-modal" class="modal-backdrop hidden">
@@ -88,12 +133,15 @@
             <div class="labo-top">
                 <div class="labo-tabs">
                     <button class="tab-btn active" data-tab="skills">ARBRE DE COMPÉTENCES</button>
-                    <button class="tab-btn" data-tab="arsenal">ARSENAL & DÉBLOCAGES</button>
+                    <button class="tab-btn" data-tab="arsenal">ARSENAL & STRUCTURES</button>
                     <button class="tab-btn" data-tab="codex">CODEX TACTIQUE</button>
                 </div>
                 <div class="labo-right">
-                    <span class="sp-counter">Points Système : <strong id="labo-sp" class="neon-cyan">0 PS</strong></span>
-                    <button id="btn-close-labo">✕</button>
+                    <div class="sp-pill">
+                        <span>DISPONIBLE :</span>
+                        <strong id="labo-sp" class="neon-cyan">0 PS</strong>
+                    </div>
+                    <button id="btn-close-labo" class="icon-btn">✕</button>
                 </div>
             </div>
             <div id="labo-content" class="labo-body"></div>
@@ -103,17 +151,32 @@
     <!-- Écran Game Over & Prestige -->
     <div id="game-over" class="modal-backdrop hidden">
         <div class="modal">
+            <div class="modal-tag">CONNEXION ROMPUE</div>
             <h1 class="neon-red">NOYAU DÉTRUIT</h1>
-            <div class="summary">
-                <p>Vague atteinte : <strong id="go-wave">1</strong></p>
-                <p>Ennemis éliminés : <strong id="go-kills">0</strong></p>
-                <p>Temps de survie : <strong id="go-time">00:00</strong></p>
-                <p class="shards-gain">Éclats gagnés : <strong id="go-shards-gained" class="neon-purple">+0 ✦</strong></p>
+
+            <div class="summary-grid">
+                <div class="sum-card">
+                    <span class="sum-label">VAGUE</span>
+                    <strong id="go-wave" class="sum-val">1</strong>
+                </div>
+                <div class="sum-card">
+                    <span class="sum-label">ÉLIMINATIONS</span>
+                    <strong id="go-kills" class="sum-val">0</strong>
+                </div>
+                <div class="sum-card">
+                    <span class="sum-label">SURVIE</span>
+                    <strong id="go-time" class="sum-val">00:00</strong>
+                </div>
+            </div>
+
+            <div class="shards-banner">
+                <span>Éclats récupérés :</span>
+                <strong id="go-shards-gained" class="neon-purple">+0 ✦</strong>
             </div>
 
             <div class="prestige-box">
                 <div class="prestige-header">
-                    <span>AMÉLIORATIONS PERMANENTES</span>
+                    <span>MATRICE PERMANENTE</span>
                     <span id="go-shards-total" class="neon-purple">0 ✦</span>
                 </div>
                 <div id="prestige-list" class="prestige-grid"></div>

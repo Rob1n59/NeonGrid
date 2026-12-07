@@ -15,16 +15,15 @@ export class Enemy {
         this.color = stats.color;
         this.armored = stats.armored || false;
         this.auraRadius = stats.auraRadius || 0;
-        this.pulse = 0;
+        this.auraRadiusSq = this.auraRadius * this.auraRadius;
     }
 
     draw(ctx) {
         ctx.save();
         ctx.translate(this.x, this.y);
 
-        // Aura EMP du Boss Disrupteur
+        // Aura EMP du Boss Disrupteur (sans shadowBlur)
         if (this.auraRadius > 0) {
-            this.pulse = (this.pulse + 0.03) % 1;
             ctx.beginPath();
             ctx.arc(0, 0, this.auraRadius, 0, Math.PI * 2);
             ctx.fillStyle = 'rgba(255, 42, 85, 0.06)';
@@ -39,15 +38,8 @@ export class Enemy {
         const angle = Math.atan2(-this.y, -this.x);
         ctx.rotate(angle);
 
-        ctx.strokeStyle = this.color;
-        ctx.fillStyle = '#14050c';
-        ctx.shadowColor = this.color;
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 2.2;
-
+        ctx.beginPath();
         if (this.type === 'disruptor') {
-            // Hexagone Boss
-            ctx.beginPath();
             for (let i = 0; i < 6; i++) {
                 const a = (Math.PI / 3) * i;
                 const px = Math.cos(a) * this.radius;
@@ -56,43 +48,45 @@ export class Enemy {
                 else ctx.lineTo(px, py);
             }
             ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
         } else if (this.type === 'breaker') {
             const r = this.radius;
-            ctx.fillRect(-r, -r, r * 2, r * 2);
-            ctx.strokeRect(-r, -r, r * 2, r * 2);
+            ctx.rect(-r, -r, r * 2, r * 2);
         } else if (this.type === 'scout') {
-            ctx.beginPath();
             ctx.moveTo(this.radius * 1.3, 0);
             ctx.lineTo(-this.radius, -this.radius * 0.6);
             ctx.lineTo(-this.radius * 0.4, 0);
             ctx.lineTo(-this.radius, this.radius * 0.6);
             ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
         } else {
-            ctx.beginPath();
             ctx.moveTo(this.radius, 0);
             ctx.lineTo(-this.radius, -this.radius * 0.75);
             ctx.lineTo(-this.radius, this.radius * 0.75);
             ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
         }
+
+        ctx.fillStyle = '#14050c';
+        ctx.fill();
+
+        // Double passe néon (halo + contour net)
+        ctx.strokeStyle = this.color;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2;
+        ctx.stroke();
 
         ctx.restore();
 
-        // Barre de PV pour les ennemis lourds / Boss
+        // Barre de PV pour les unités lourdes / Boss
         if ((this.type === 'breaker' || this.type === 'disruptor') && this.hp < this.maxHp) {
-            ctx.save();
             const w = this.radius * 2.2;
             const ratio = Math.max(0, this.hp / this.maxHp);
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(this.x - w / 2, this.y - this.radius - 10, w, 4);
             ctx.fillStyle = this.color;
             ctx.fillRect(this.x - w / 2, this.y - this.radius - 10, w * ratio, 4);
-            ctx.restore();
         }
     }
 
@@ -109,6 +103,7 @@ export class Enemy {
     static deserialize(data) {
         const e = new Enemy(data.x, data.y, 1, data.type || 'hunter');
         Object.assign(e, data);
+        e.auraRadiusSq = (e.auraRadius || 0) ** 2;
         return e;
     }
 }
@@ -133,16 +128,21 @@ export class Projectile {
     }
 
     draw(ctx) {
-        ctx.save();
+        const tx = this.x - this.vx * 0.025;
+        const ty = this.y - this.vy * 0.025;
+
         ctx.strokeStyle = this.color;
-        ctx.shadowColor = this.color;
-        ctx.shadowBlur = 8;
-        ctx.lineWidth = this.width;
         ctx.beginPath();
         ctx.moveTo(this.x, this.y);
-        ctx.lineTo(this.x - this.vx * 0.025, this.y - this.vy * 0.025);
+        ctx.lineTo(tx, ty);
+
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = this.width * 2.6;
         ctx.stroke();
-        ctx.restore();
+
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = this.width;
+        ctx.stroke();
     }
 }
 
@@ -160,24 +160,28 @@ export class LightningBolt {
 
     draw(ctx) {
         if (this.points.length < 2) return;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+        const alpha = Math.max(0, this.life / this.maxLife);
+
         ctx.strokeStyle = this.color;
-        ctx.shadowColor = this.color;
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(this.points[0].x, this.points[0].y);
         for (let i = 1; i < this.points.length; i++) {
             const prev = this.points[i - 1];
             const curr = this.points[i];
-            const mx = (prev.x + curr.x) / 2 + (Math.random() - 0.5) * 14;
-            const my = (prev.y + curr.y) / 2 + (Math.random() - 0.5) * 14;
+            const mx = (prev.x + curr.x) * 0.5 + (Math.random() - 0.5) * 14;
+            const my = (prev.y + curr.y) * 0.5 + (Math.random() - 0.5) * 14;
             ctx.lineTo(mx, my);
             ctx.lineTo(curr.x, curr.y);
         }
+
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.lineWidth = 6;
         ctx.stroke();
-        ctx.restore();
+
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
     }
 }
 
@@ -201,10 +205,8 @@ export class Particle {
     }
 
     draw(ctx) {
-        ctx.save();
         ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
         ctx.fillStyle = this.color;
         ctx.fillRect(this.x - 2, this.y - 2, 4, 4);
-        ctx.restore();
     }
 }
